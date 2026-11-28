@@ -2,6 +2,8 @@
 //
 // WHAT: polls data/outbox/ for *.json files of exactly this shape
 //   { "type": "notify", "text": string, "dedupe_key": string, "source": string, "created_at": ISO string }
+// plus an optional "plain": true (BankForge D-HQ3-93): post the text exactly as written, with no
+// assistant-name prefix and never truncated, because the whole message is meant to be copied from the phone.
 // and posts `text` to the single registered MAIN group. After a successful send it writes a receipt to
 // sent/<dedupe_key>.json (no text, only metadata) and deletes the original.
 //
@@ -28,7 +30,11 @@ import { logger } from './logger.js';
 import { RegisteredGroup } from './types.js';
 
 export interface OutboxDeps {
-  sendMessage: (jid: string, text: string) => Promise<void>;
+  sendMessage: (
+    jid: string,
+    text: string,
+    opts?: { plain?: boolean },
+  ) => Promise<void>;
   registeredGroups: () => Record<string, RegisteredGroup>;
   isConnected: (jid: string) => boolean;
 }
@@ -39,6 +45,7 @@ export interface OutboxNotice {
   dedupe_key: string;
   source: string;
   created_at: string;
+  plain?: boolean;
 }
 
 const ALLOWED_KEYS = new Set([
@@ -47,6 +54,7 @@ const ALLOWED_KEYS = new Set([
   'dedupe_key',
   'source',
   'created_at',
+  'plain',
 ]);
 const DEDUPE_KEY_RE = /^[A-Za-z0-9._-]{1,128}$/;
 export const TRUNCATION_NOTE = '\n(truncated; full digest in HQ-3 inbox)';
@@ -77,6 +85,13 @@ export function parseNotice(
     Number.isNaN(Date.parse(o.created_at))
   )
     return { ok: false, reason: 'created_at must be an ISO timestamp' };
+  if (o.plain !== undefined && typeof o.plain !== 'boolean')
+    return { ok: false, reason: 'plain must be true or false' };
+  if (o.plain === true && o.text.length > OUTBOX_MAX_CHARS)
+    return {
+      ok: false,
+      reason: `a plain notice is posted whole or not at all, and this one is over ${OUTBOX_MAX_CHARS} characters`,
+    };
   return { ok: true, notice: o as unknown as OutboxNotice };
 }
 
@@ -197,9 +212,11 @@ export async function processOutboxOnce(
       result.held.push(file);
       continue;
     }
-    const text = capText(notice.text);
+    const plain = notice.plain === true;
+    const text = plain ? notice.text : capText(notice.text);
     try {
-      await deps.sendMessage(target.jid, text);
+      if (plain) await deps.sendMessage(target.jid, text, { plain: true });
+      else await deps.sendMessage(target.jid, text);
     } catch (err) {
       logger.warn(
         { file, err },
@@ -217,6 +234,7 @@ export async function processOutboxOnce(
           created_at: notice.created_at,
           sent_at: new Date(now()).toISOString(),
           length: text.length,
+          ...(plain ? { plain: true } : {}),
         },
         null,
         2,

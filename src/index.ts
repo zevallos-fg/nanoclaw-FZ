@@ -767,10 +767,12 @@ async function main(): Promise<void> {
   // One-way notification outbox (BankForge HQ3.H.32, D-HQ3-52): posts producer-dropped text to the main
   // chat only. It is given send + read-only views of the groups and connection state, nothing else.
   startOutboxWatcher({
-    sendMessage: (jid, text) => {
+    sendMessage: (jid, text, opts) => {
       const channel = findChannel(channels, jid);
       if (!channel) throw new Error(`No channel for JID: ${jid}`);
-      return channel.sendMessage(jid, text);
+      return opts?.plain
+        ? channel.sendMessage(jid, text, { plain: true })
+        : channel.sendMessage(jid, text);
     },
     registeredGroups: () => registeredGroups,
     isConnected: (jid) => !!findChannel(channels, jid)?.isConnected(),

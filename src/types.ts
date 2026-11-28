@@ -87,7 +87,13 @@ export interface TaskRunLog {
 export interface Channel {
   name: string;
   connect(): Promise<void>;
-  sendMessage(jid: string, text: string): Promise<void>;
+  // opts.plain (BankForge D-HQ3-93): post the text exactly as given, with no assistant-name prefix. Only the
+  // outbox asks for it, for a message whose whole text is meant to be copied from the phone.
+  sendMessage(
+    jid: string,
+    text: string,
+    opts?: { plain?: boolean },
+  ): Promise<void>;
   isConnected(): boolean;
   ownsJid(jid: string): boolean;
   disconnect(): Promise<void>;

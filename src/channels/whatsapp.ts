@@ -64,6 +64,9 @@ export class WhatsAppChannel implements Channel {
   private lidToPhoneMap: Record<string, string> = {};
   private outgoingQueue: Array<{ jid: string; text: string }> = [];
   private flushing = false;
+  // Texts sent with no assistant-name prefix (D-HQ3-93). The prefix is how a shared number tells the bot's
+  // own messages from the user's, so a plain text is remembered here and recognised when it echoes back.
+  private plainOutgoing = new Map<string, number>();
   private groupSyncTimerStarted = false;
   /** Cache of recently sent messages for retry requests (max 256 entries). */
   private sentMessageCache = new Map<string, ProtoTypes.IMessage>();
@@ -335,7 +338,8 @@ export class WhatsAppChannel implements Channel {
             // (even in DMs/self-chat) so we check for that.
             const isBotMessage = ASSISTANT_HAS_OWN_NUMBER
               ? fromMe
-              : content.startsWith(`${ASSISTANT_NAME}:`);
+              : content.startsWith(`${ASSISTANT_NAME}:`) ||
+                (fromMe && this.takePlainOutgoing(content));
 
             this.opts.onMessage(chatJid, {
               id: msg.key.id || '',
@@ -368,14 +372,34 @@ export class WhatsAppChannel implements Channel {
     });
   }
 
-  async sendMessage(jid: string, text: string): Promise<void> {
+  /** True once for each plain text this process sent: the echo of our own unprefixed message. */
+  private takePlainOutgoing(content: string): boolean {
+    if (!this.plainOutgoing.has(content)) return false;
+    this.plainOutgoing.delete(content);
+    return true;
+  }
+
+  async sendMessage(
+    jid: string,
+    text: string,
+    opts: { plain?: boolean } = {},
+  ): Promise<void> {
     // Prefix bot messages with assistant name so users know who's speaking.
     // On a shared number, prefix is also needed in DMs (including self-chat)
     // to distinguish bot output from user messages.
     // Skip only when the assistant has its own dedicated phone number.
-    const prefixed = ASSISTANT_HAS_OWN_NUMBER
-      ? text
-      : `${ASSISTANT_NAME}: ${text}`;
+    // opts.plain (D-HQ3-93): the outbox asks for the text exactly as given, so a long-press on the phone
+    // copies only that text.
+    const plain = opts.plain === true;
+    const prefixed =
+      ASSISTANT_HAS_OWN_NUMBER || plain ? text : `${ASSISTANT_NAME}: ${text}`;
+    if (plain && !ASSISTANT_HAS_OWN_NUMBER) {
+      this.plainOutgoing.set(text, Date.now());
+      if (this.plainOutgoing.size > 64) {
+        const oldest = this.plainOutgoing.keys().next().value!;
+        this.plainOutgoing.delete(oldest);
+      }
+    }
 
     if (!this.connected) {
       this.outgoingQueue.push({ jid, text: prefixed });

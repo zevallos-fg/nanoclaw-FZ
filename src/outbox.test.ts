@@ -72,6 +72,15 @@ describe('parseNotice', () => {
   it('accepts the exact shape', () => {
     expect(parseNotice(notice()).ok).toBe(true);
   });
+  it('accepts plain true or false, and refuses any other value or an over-long plain text', () => {
+    expect(parseNotice(notice({ plain: true })).ok).toBe(true);
+    expect(parseNotice(notice({ plain: false })).ok).toBe(true);
+    expect(parseNotice(notice({ plain: 'yes' })).ok).toBe(false);
+    expect(
+      parseNotice(notice({ plain: true, text: 'x'.repeat(4001) })).ok,
+    ).toBe(false);
+    expect(parseNotice(notice({ text: 'x'.repeat(4001) })).ok).toBe(true);
+  });
   it('refuses a recipient field', () => {
     const r = parseNotice(notice({ chatJid: 'someone@s.whatsapp.net' }));
     expect(r.ok).toBe(false);
@@ -117,6 +126,20 @@ describe('processOutboxOnce', () => {
     );
     expect(receipt.text).toBeUndefined();
     expect(receipt.source).toBe('test');
+  });
+  it('sends a plain notice with the plain option and the text untouched, and records it on the receipt', async () => {
+    const text = 'Quote the cheapest fetch.\nDo not run it until I say.';
+    drop('a.json', notice({ text, plain: true }));
+    const { send, d } = deps();
+    const r = await processOutboxOnce(d, { dir, now: () => 1_000_000 });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(MAIN, text, { plain: true });
+    expect(r.sent).toEqual(['a.json']);
+    const receipt = JSON.parse(
+      fs.readFileSync(path.join(dir, 'sent', 'k1.json'), 'utf8'),
+    );
+    expect(receipt.plain).toBe(true);
+    expect(receipt.text).toBeUndefined();
   });
   it('holds the file while disconnected', async () => {
     drop('a.json', notice());

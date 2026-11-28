@@ -706,6 +706,18 @@ describe('WhatsAppChannel', () => {
       });
     });
 
+    it('sends a plain message exactly as given, with no assistant-name prefix', async () => {
+      const opts = createTestOpts();
+      const channel = new WhatsAppChannel(opts);
+
+      await connectChannel(channel);
+
+      await channel.sendMessage('test@g.us', 'Paste me', { plain: true });
+      expect(fakeSocket.sendMessage).toHaveBeenCalledWith('test@g.us', {
+        text: 'Paste me',
+      });
+    });
+
     it('prefixes direct chat messages on shared number', async () => {
       const opts = createTestOpts();
       const channel = new WhatsAppChannel(opts);
